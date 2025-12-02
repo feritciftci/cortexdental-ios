@@ -1,0 +1,672 @@
+# PROJECT_STATUS – CortexClinic
+
+Bu dosya, tüm projenin “belleği”dir.  
+Kodlar, kararlar, mimari yaklaşım ve seans geçmişi burada tutulur.
+
+Sen bu dosyanın üst kısımlarını **mümkün olduğunca değiştirmeyeceksin**.  
+Sadece en alttaki **SESSION_LOG** kısmına her seans sonunda benim verdiğim yeni oturum bloklarını ekleyeceksin.
+
+---
+
+## 1. ÜRÜNÜN ÖZETİ
+
+- Ürün: **CortexClinic** – bulut tabanlı, çok klinikli, çok kullanıcılı bir **dental klinik işletim sistemi**.
+- Hedef kullanıcılar:
+  - Tek hekim muayenehaneler
+  - Çok hekimli klinikler
+  - Zincir / franchise klinikler
+- Roller:
+  - **Hekim:** Klinik içi tüm tedavi ve hasta yönetimi, finans, planlama.
+  - **Asistan:** Randevu, yapılacaklar, lab takibi, arama listeleri.
+  - **Yönetici/Owner:** Klinik(ler) düzeyinde finans, performans, stok, abonelik.
+
+- İlk odak:  
+  - **iOS Hekim uygulaması** (SwiftUI)  
+  - + bunu besleyen **backend çekirdeği**.
+
+İleride:
+- Android hekim & asistan,
+- Web yönetim paneli,
+- Yapay zekâ asistanı, otomatik SMS/e-posta, görev & otopilot sistemi.
+
+---
+
+## 2. ANA TEKNİK KARARLAR
+
+### 2.1. Genel Mimari
+
+- Yaklaşım: **Bulut tabanlı SaaS**, multi-tenant (her klinik “tenant”).
+- Backend:
+  - Dil / framework: **Node.js – NestJS (TypeScript)**.
+  - DB: **PostgreSQL** (ana veritabanı).
+  - ORM: **Prisma** (veya TypeORM; tercih: Prisma).
+  - Önbellek (ileride): Redis.
+
+- API:
+  - REST (JSON).
+  - Sonradan GraphQL düşünmeye açık ama şart değil.
+
+- Kimlik & yetki:
+  - JWT access + refresh token.
+  - Role-based access control: `doctor`, `assistant`, `manager/owner`.
+
+- Depolama:
+  - Hasta dosyaları (radyografi, foto vs.) için S3 uyumlu storage.
+
+- AI:
+  - Harici LLM (OpenAI / Gemini) ile konuşan `AiService` katmanı.
+  - Klinik verilerini özetleyen ve öneri veren bir “Beyin” modülü.
+
+### 2.2. Mobil & Web
+
+- iOS:
+  - **SwiftUI + MVVM + Services**.
+  - Katmanlar:
+    - Core (modeller, oturum yönetimi)
+    - Services (APIClient, AuthService, PatientService vs.)
+    - Features (Patients, PatientDetail, Calendar, Finance, Settings)
+    - SharedUI (ortak buton, kart, modaller).
+
+- Android:
+  - Kotlin + Jetpack Compose (ileriki fazlarda).
+
+- Web:
+  - React + TypeScript + (Next.js olabilir) – yönetici ve büyük ekran hekim paneli.
+
+---
+
+## 3. DOMAIN (KLİNİK AKIL) – HANGİ OBJELER VAR?
+
+Temel varlıklar (entity):
+
+- Clinic
+- User (doctor, assistant, manager)
+- Patient
+- Appointment
+- Treatment
+- Tooth (kod tarafında; DB’de çoğu treatment içi tooth listesi olarak)
+- ImplantPlacement
+- LabCase
+- Payment
+- Installment
+- Expense
+- InventoryItem (stok)
+- Note
+- Task
+- Campaign (pazarlama)
+- TimelineEvent
+
+Altın kural:
+
+> Bir hastaya dair her şey **TimelineEvent** olarak akmalı  
+> (treatment, payment, lab, implant, note, appointment, task…).
+
+---
+
+## 4. MODÜLLER (BÜYÜK RESİM)
+
+Şu anda planlanan ana modüller:
+
+1. **Hasta Yönetimi**
+   - Hasta kaydı, etiketler (VIP, finansal risk, implant, estetik vs.).
+   - Anamnez, sistemik durum, notlar.
+
+2. **Odontogram**
+   - FDI numaralandırma, diş bazlı geçmiş işlemler.
+   - İmplantlı dişler için özel görünüm.
+
+3. **Tedavi Modülü**
+   - Çoklu diş seçimi.
+   - İşlem tipleri (dolgu, kanal, lamina, kron, implant cerrahisi, protez, bleaching…).
+   - Kullanılan malzemeler, notlar, ücret.
+
+4. **İmplant Modülü**
+   - Her implant için kart: diş, marka, çap, boy, durum (placed, osseo check, abutment, final…).
+   - Kontrol randevuları, maliyetler, başarı/başarısızlık kaydı.
+
+5. **Lab Modülü**
+   - LabCase kartları: hangi dişler, hangi hasta, hangi aşamada, maliyet, ücret.
+
+6. **Ödeme & Finans**
+   - Tedavi planı → onaylı tedavi → taksitler.
+   - Hasta bazlı finans sheet’i.
+   - Klinik bazında gelir, gider, lab/implant maliyetleri, alacaklar.
+
+7. **Takvim**
+   - Randevular, implant kontrolleri, hatırlatmalar.
+   - Bugün / hafta görünümü.
+
+8. **Notlar & Görevler**
+   - Hekimin hasta notları.
+   - Asistan için görev listesi (arayacak hastalar, kontrol çağrıları vs.).
+
+9. **Pazarlama & Otomasyon (İleriki Faz)**
+   - Randevu hatırlatma SMS/e-posta.
+   - Uzun vadede: kampanyalar, segmentler, AI önerileri.
+
+10. **Yapay Zekâ & Otopilot (İleriki Faz)**
+    - Haftalık özetler, riskli hastalar, “şu hastaları arasak iyi olur” listeleri.
+    - Sesli/komut bazlı yönetim hayali (uzun vade).
+
+---
+
+## 5. ROLLER VE ARAYÜZLER
+
+- **Hekim Uygulaması (Hekim App) – iOS**
+  - Tam klinik görünürlüğü.
+  - Tüm modüller: hasta, odontogram, tedavi, implant, lab, finans, takvim, notlar.
+
+- **Asistan Uygulaması (Assistant App) – mobil**
+  - Daha sade: randevular, yapılacaklar, lab işleri, arama listesi.
+
+- **Yönetici / Owner Paneli (Web)**
+  - Finans, ciro, performans, stok, abonelik.
+  - Hekim ve asistanların üretkenlik ve gelir verileri.
+
+---
+
+## 6. NASIL ÇALIŞIYORUZ?
+
+- Her seans:
+  - Sen yeni bir sohbet açıyorsun.
+  - Bana bu `PROJECT_STATUS.md` dosyasının **güncel hâlini** (tercihen tamamını) yapıştırıyorsun.
+  - Ben buna bakıp “Şu an neredeyiz, sırada ne var?”ı anlıyorum.
+- Sonra:
+  - Ben sana o gün için adım adım yapılacak işleri veriyorum:
+    - “Şu siteye gir, şuraya tıkla, şunu indir, şu kodu yapıştır” şeklinde.
+
+Senin görevin:
+- Bu PROJECT_STATUS dosyasını saklamak,
+- Her seans sonunda benim verdiğim **SESSION #N** bloğunu **en alta eklemek**.
+
+---
+
+## 7. ÖZET KISA HEDEF
+
+- Şu ana kadar:
+  - Vizyon, mimari, modüller, roller net.
+  - Marka adı: **CortexClinic**.
+- İlk teknik hedefler:
+  1. GitHub hesabı ve iki repo (backend + iOS).
+  2. Boş ama doğru isimlendirilmiş iOS projesi (SwiftUI, CortexClinic).
+  3. Backend için iskelet NestJS projesi.
+
+---
+
+## 8. DETAYLI YOL HARİTASI (FAZ 0–26 – UZUN PLAN)
+
+Aşağıdaki fazlar, projenin **uzun vadeli, yüzlerce adımlık** yol haritasıdır.  
+Günlük hayatta bunların içinden küçük parçaları alıp uygulayacağız.
+
+---
+
+### FAZ 0 – Strateji ve Büyük Resim
+
+1. Uygulamanın “marka adını” netleştir: **CortexClinic**.
+2. Bu ürünün senin için uzun vadeli hedefini yaz: “Türkiye’de X, 5 yılda Y ülkede”.
+3. Hedef müşteri segmentlerini tanımla:
+    - Tek hekim muayenehane
+    - Çok hekimli klinik
+    - Zincir klinik / franchise
+4. Hedef platformları yazılı olarak sabitle: iOS, Android, Web, Masaüstü (Mac/Win).
+5. Bu platformlar için öncelik sırası çıkar: 1) iOS Hekim, 2) iOS/Android Asistan, 3) Web panel, 4) Masaüstü.
+6. “Offline-first mi, Online-first mü?” sorusunu çöz: **Online-first + lokal cache** kararı.
+7. Tek dosyalı oyuncak değil, çok katmanlı ürün geliştireceğine dair kendine yazılı söz ver.
+8. Uygulamayı sadece kendi kliniğin için değil, **satılabilir SaaS ürün** için yaptığını netleştir.
+9. A4’e “ürünün vizyon manifestosu”nu yaz: “Bu sistem hekimi asistan gibi destekler, asistanı robot gibi yönetmez.”
+10. Bu manifestoyu proje klasörüne koy (VISION.md).
+
+---
+
+### FAZ 1 – Domain Tasarımı (Klinik Akıl)
+
+11. “Bir kliniğin hayatı hangi tablolardan oluşur?” diye düşün ve listele:
+    - Klinik, Kullanıcı, Rol, Hasta, Randevu, Tedavi, Diş, İmplant, Lab, Ödeme, Gider, Stok, Not, Görev, Kampanya, vb.
+12. Her varlık için tek cümlelik tanım yaz (ör. “Randevu = bir hasta ile belirli zamanda yapılacak iş sözleşmesi”).
+13. Her varlık için kritik alanları listele (Hasta: kimlik, anamnez, finansal durum, notlar…).
+14. Bir A3 kâğıda / FigJam’e ilişkisel şema çiz:
+    - Hasta–Randevu–Tedavi–Ödeme–Lab–İmplant–Not–Görev bağlantıları.
+15. Özellikle implant sürecini baştan sona çiz: Konsültasyon → Cerrahi → Kontroller → Protez → Takip.
+16. “Timeline” kavramını domain objesi olarak düşün: Olay = (hasta, tarih, tip, detay).
+17. “Asistan için ne kritik?” diye ayrı liste çıkar: iş listesi, yapılacaklar, arama listesi, lab takip…
+18. “Yönetici için ne kritik?”: ciro, kârlılık, hekim performansı, stok, borç takibi.
+19. “Hekim için ne kritik?”: bugün kim geliyor, ne yapılacak, ne yarım kaldı, kimleri aramalı.
+20. Bu üç rolün ihtiyaçlarını ayrı ayrı maddelendir ve klasöre DOMAIN_NOTES.md olarak kaydet.
+
+---
+
+### FAZ 2 – Mimari Ana Karar (Tüm Platformlar İçin Ortak Beyin)
+
+21. Backend tarafında domain-merkezli bir mimari kullanmaya karar ver (DDD / Hexagonal yaklaşımı).
+22. Sunucu dilini seç (Node.js + TypeScript / Go / .NET / Java).
+23. Veritabanı türünü seç (muhtemelen PostgreSQL + Redis cache).
+24. Mobil/Web uygulamaların hepsinin aynı REST/GraphQL API’yi kullanmasına karar ver.
+25. “Tek Klinik Sunucusu” mu “Her Klinik için tenant” mı sorusunu cevapla (SaaS için multi-tenant).
+26. Kimlik doğrulama için temel yaklaşımı seç (JWT + refresh + role-based).
+27. Dosya depolaması için karar ver (AWS S3/GCP Storage/Backblaze, vs.).
+28. Bildirim için kanal seti belirle: push, SMS, e-posta.
+29. Yapay zekâ entegrasyonunda dış servis (Gemini/OpenAI) + kendi “özelleştirilmiş prompt motoru”nu kullanacağını not et.
+30. Bu mimari kararı ARCHITECTURE_OVERVIEW.md olarak kaydet.
+
+---
+
+### FAZ 3 – Backend Projesini Kur (Tüm Platformların Merkezi)
+
+31. Yeni bir backend repo aç (ör: `cortexclinic-backend` veya `clinic-platform-backend`).
+32. Seçtiğin backend framework’üyle temel proje iskeletini oluştur (NestJS/Express/Spring/…).
+33. .editorconfig, .gitignore, README oluştur.
+34. Database bağlantısını kur (Postgres connection).
+35. Migration aracı seç (Prisma/TypeORM/Flyway/Liquibase).
+36. Clinic, User, Patient tabloları için ilk migration’ı yaz.
+37. Migration’ı çalıştır, veritabanında tabloları kontrol et.
+38. Basit “health check” endpoint’i yaz (GET /health).
+39. Local’de Postman/Insomnia ile test et.
+40. İlk backend commit’ini at: “Initial backend with basic schema & health check”.
+
+---
+
+### FAZ 4 – Backend Domain Modülleri (İskelet)
+
+41. Backend’te modules klasörü aç (clinic, user, auth, patient, appointment, treatment, finance, lab, implant...).
+42. auth modülünde signup/login/logout endpoint iskeletlerini yaz.
+43. JWT üretimi ve doğrulaması için servis yaz.
+44. UserRole alanını ekle (doctor, assistant, manager, owner).
+45. Tüm endpoint’lerde “aktif clinicId” zorunluluğu prensibini not et.
+46. Patient modülü için CRUD endpoint’lerini tasla.
+47. Appointment modülü için CRUD + basit list endpoints (by clinic, by day).
+48. Treatment için create + list by patient endpoint’lerini tasla.
+49. LabCase, ImplantPlacement, Payment, Installment için boş modülleri aç.
+50. Şimdilik her modülde sadece basit oluşturma/listeme ile yetin, detayları sonra doldur.
+
+---
+
+### FAZ 5 – Backend Güvenlik & Çok Klinik Mantığı
+
+51. Tüm auth gerektiren endpoint’lerin başına auth middleware ekle.
+52. JWT’den userId ve clinicId’yi çek.
+53. Her sorguda WHERE clinic_id = currentClinicId filtresini ekle.
+54. Role-based erişim kuralları yaz: asistan finans raporlarını göremesin, vs.
+55. Klinik sahibi için “clinic settings” endpoint’leri tanımla (çalışma saatleri, fiyat listesi).
+56. “Kullanıcıyı klinikten atma / davet etme” endpoint’lerini planla (ileride).
+57. Hata mesaj formatını standardize et (code, message, details).
+58. Basit rate limiting kur (IP başına X istek / dakika).
+59. API loglamasını etkinleştir (istek + cevap).
+60. Backend’i Docker ile ayağa kaldırmayı planla (ileride deploy için).
+
+---
+
+### FAZ 6 – Mobil Mimarinin Temeli (iOS + Android için Tasarım)
+
+61. iOS için ana proje: **CortexClinic** – SwiftUI + MVVM.
+62. Android için ana proje: **CortexClinicAndroid** – Kotlin + Jetpack Compose.
+63. İki platformda da aynı modüler UI fikirlerini kullanma kararı al (screen + viewmodel + repository).
+64. “Repository” katmanında network çağrılarını soyutlamak için plan yap.
+65. iOS’ta Core, Features, Services, SharedUI klasörleri oluştur.
+66. Android’de core, feature, data, domain, ui paketlerini kur.
+67. Her iki platformda da ClinicSession benzeri bir kavram planla (aktif kullanıcı + aktif klinik).
+68. Uygulamaların her biri backend’e bağlanacak, lokal olarak cache kullanacak prensibini not et.
+69. Ekran geçişleri için navigasyon yapısını belirle (iOS: NavigationStack + TabView, Android: Navigation Component).
+70. Her platform için “theme” konseptini belirle (renkler, tipografi, spacing).
+
+---
+
+### FAZ 7 – iOS Uygulaması (Hekim App) – İskelet
+
+71. Xcode’da iOS projesini aç, klasör yapısını kur (Core, Services, Features, SharedUI).
+72. Core/Models.swift ve Core/ClinicData.swift’i iç yapıda (şimdilik lokal) hazırla.
+73. Services/APIClient.swift dosyası aç, backend’e bağlanmak için temel HTTP client yaz.
+74. Services/AuthService.swift içinde login fonksiyonu tasla.
+75. Core/SessionManager.swift dosyasını ekle; accessToken, currentUser, currentClinic saklasın.
+76. App giriş noktasında (CortexClinicApp) SessionManager’ı @StateObject yap.
+77. ContentView’de: eğer kullanıcı login değilse LoginView göster, değilse ana TabView’u göster.
+78. LoginView tasla: e-posta, şifre, “Giriş Yap” butonu.
+79. Login basıldığında backend /auth/login endpoint’ini çağır, token’ı sakla.
+80. Login olduktan sonra TabBar’a geçiş yap.
+
+---
+
+### FAZ 8 – iOS Ana Sekmeler (Hekim)
+
+81. Tab bar’da sekmeleri tanımla: Ana Sayfa, Hastalar, Takvim, Finans, Ayarlar.
+82. HomeView için boş bir iskelet yerleştir (bugünkü özet, quick stats).
+83. PatientsView için liste iskeletini koy.
+84. CalendarView için boş liste.
+85. FinanceView için placeholder.
+86. SettingsView için placeholder.
+87. Her tab’ı NavigationStack içinde göster.
+88. Tasarım dili: Apple Human Interface Guidelines’a benzer, sade, kart bazlı.
+89. Tab ikonlarını SF Symbols’dan seç (house, person.2, calendar, creditcard, gear).
+90. Uygulamayı simülatörde çalıştır, tab’ların düzgün geçtiğini kontrol et.
+
+---
+
+### FAZ 9 – iOS Hastalar Modülü (Hekim)
+
+91. PatientsView’e şu özellikleri ekle:
+    - Arama barı (isim/telefon).
+    - Etiket filtresi (VIP, implant, finansal risk, vs.).
+92. Her hasta satırına:
+    - Ad soyad
+    - Etiketler
+    - Kalan borç
+    - Yaklaşan randevu özeti
+93. Satıra dokununca PatientDetailView’e git.
+94. AddFloatingButton ile + menüsünden “Hasta ekle”yi aç.
+95. AddPatientView’den formu doldurup backend’e POST isteği gönder.
+96. Başarılı olunca PatientsView’de listeyi backend’den yeniden çek.
+97. Klinik id’yi her istekte header’a ekle (multi-tenant).
+98. Hatalı cevaplarda kullanıcıya sade hata mesajı göster (ör: “Sunucuya bağlanılamadı”).
+99. Birkaç sahte hasta ile listeyi test et.
+100. Hekim için bu ekranın “günün toplam hasta yükünü” hızlı göstermesini hedefle.
+
+---
+
+### FAZ 10 – iOS Hasta Detayı (Hekim)
+
+101. PatientDetailView’de üstte hasta kartı göster:
+    - Ad
+    - Telefon, TC
+    - Etiketler
+    - Kalan borç, son ödeme, yaklaşan randevu
+102. Kartın altında hızlı butonlar: Bilgi, Tedavi, Ödeme, İmplant, Lab, Not.
+103. Orta bölümde: Odontogram + İmplant listesi.
+104. Alt bölümde: Timeline listesi.
+105. Ekrana girildiğinde backend’den:
+    - Hasta detay
+    - O hastanın randevuları
+    - Tedaviler
+    - Lab işleri
+    - İmplantlar
+    - Ödemeler / taksitler
+    - Notlar / eventler
+106. Timeline için backend’de /patients/{id}/timeline endpoint’i planla.
+107. Timeline’ı olay kartları olarak göster, ikonları event tipine göre değiştir.
+108. Bir event’e basınca detay sayfası aç (timeline detay).
+109. “Bilgiler” butonu → Hasta bilgi sheet’i aç.
+110. Bu ekranın tek başına “hekim cockpit”i olduğunu zihnine yaz.
+
+---
+
+### FAZ 11 – iOS Odontogram (Hekim)
+
+111. OdontogramPatientView’i iOS’ta görsel ve net olacak şekilde tasarla.
+112. Diş dizilimini doğru sırada göster (18→11, 21→28, 31→38, 48→41).
+113. Üzerine tıklanabilen kare/yuvarlak hücreler tasarla.
+114. Bu hücrelerde “işlem var mı?” durumuna göre renk/çerçeve farklı olsun.
+115. Dişe tıklayınca o dişe ait tedavi geçmişini gösteren bottom sheet aç.
+116. Her diş için: tarih, işlem tipi, not, malzeme, ücret.
+117. Diş kodlarını normalizedToothCode ile backend ile aynı formatta tut.
+118. Çok dişli işlemlerde her dişi işaretlediğinden emin ol.
+119. İmplant dişlerinde özel ikon/renk/dolgu göstergesi eklemeyi planla.
+120. Bu görünümü Android ve web’de de aynı mantıkla yeniden kullanacağını not et.
+
+---
+
+### FAZ 12 – iOS İşlem Ekleme (Hekim)
+
+121. AddTreatmentView’i iOS’ta backend’e bağlı hale getir.
+122. Hasta seçimini ayrı sheet’te yaptır, seçili hastayı göster.
+123. Diş seçimini OdontogramSelectionView ile çöz.
+124. İşlem tiplerini backend’den al (clinic treatment definitions).
+125. Not, malzeme, ücret alanlarını formda göster.
+126. “Lab işi oluştur” toggle’ını ekle.
+127. Eğer İmplant cerrahisi seçildiyse implant alanlarını göster: marka, çap, boy, lot, maliyetler, not vs.
+128. Kaydet’te /treatments endpoint’ine POST isteği gönder.
+129. Backend bu isteği: Treatment + TimelineEvent + opsiyonel LabCase + opsiyonel ImplantPlacement + opsiyonel Appointment olarak parçalara ayırsın.
+130. Başarılı cevaptan sonra PatientDetailView’i refresh et.
+
+---
+
+### FAZ 13 – iOS İmplant Yönetimi (Hekim)
+
+131. ImplantManagementSheet’te implant kartlarını listele.
+132. Her implant kartında: diş, marka, boyut, yerleştirme tarihi, durum, maliyetler, not.
+133. İmplant durumunu Picker ile değiştirilebilir yap, backend’e PATCH isteği gönder.
+134. Durum değişikliğinde timeline’a implant event’i ekle (backend).
+135. “Kontrol randevusu ekle” butonuyla yeni implant kontrol randevusu oluştur.
+136. O randevuyu hem CalendarView’de hem PatientDetail timeline’ında görebildiğini kontrol et.
+137. “İmplant maliyetlerinin” finans ekranında toplandığından emin ol.
+138. Uzun dönem: implant başarısızlık/notlandırma alanını planla (sonraya bırak).
+139. Bu modülü Android ve web için de birebir kopyalayacağın şekilde tasarla.
+140. İmplant kartlarının, bir “case review” için okunabilir olmasını amaçla.
+
+---
+
+### FAZ 14 – iOS Lab Yönetimi (Hekim)
+
+141. PatientLabSheet’te hastaya ait lab işlerini listele.
+142. Her lab için: açıklama, oluşturulma tarihi, maliyet, aşama, ücret ödeme durumu.
+143. Aşama Picker’ı ile status değiştir, backend’e PATCH at.
+144. “Ücret ödendi” toggle’ını backend’e işle.
+145. Lab aşama değişikliklerinde timeline’a lab event’i düş.
+146. FinanceView’de bütün lab işleri toplamını göster.
+147. Lab işlerini klinik genelinde filtreleyebileceğin bir ekran tasarlamayı planla (ileride).
+148. Asistan uygulamasında lab ekranının daha detaylı olacağını not et.
+149. Lab’ın, hasta için “tedavi sürecini tamamlamadaki kritik nokta” olduğunu unutma.
+150. Birkaç demo lab akışı ile süreci uçtan uca test et.
+
+---
+
+### FAZ 15 – iOS Ödeme ve Finans (Hekim)
+
+151. PaymentDetailSheet’te hastaya ait tüm finans özetini göster: başlangıç teklifi, onaylı tedavi, taksitler.
+152. Backend’de /patients/{id}/finance endpoint’i tasarla, bu verileri hazır versin.
+153. Ücretleri düzenlerken (Treatment fee) PATCH istekleri at.
+154. Taksit eklerken /installments POST isteği at.
+155. Taksit durumunu (ödenen/ödenmeyen) PATCH isteği ile güncelle.
+156. Client tarafı modelleri backend modelleriyle eşle.
+157. FinanceView’de tüm klinik için: toplam alacak, ödenmiş, bekleyen, lab/implant maliyetleri.
+158. Aylık bazda grafiğe dökmeyi planla (şimdilik metin).
+159. Hekim için “borç riskli hastalar” listesi oluşturmayı backlog’a yaz.
+160. Birkaç sahte senaryo ile finans hesabının tutarlılığını kontrol et.
+
+---
+
+### FAZ 16 – iOS Takvim (Hekim)
+
+161. CalendarView’de tüm randevuları tarih/saat sıralı listele.
+162. Backend’de /appointments?from=?&to=? endpoint’i kullan.
+163. Randevuları türüne göre renklendir (implant kontrol, cerrahi, kısa işlem).
+164. Randevu kartında: saat, başlık, hasta adı, not.
+165. Kart tıklanınca PatientDetailView’e git.
+166. AddFloatingButton’dan “Randevu oluştur” seçeneğini ekle (şimdilik basit).
+167. “Boşluk öner” mekanizmasını ileride AI modülüne bırak (şu an manuel).
+168. “Sadece bugünü göster”, “Hafta görünümü” filtrelerini eklemeyi planla.
+169. Günün randevularını HomeView’de özet olarak da göster.
+170. Sistem saat dilimi ve klinik çalışma saatleriyle çakışmaları düşün (ileride ayarlar).
+
+---
+
+### FAZ 17 – iOS Notlar ve Görevler (Hekim)
+
+171. NotesSheet’te yeni not ekleme + eski notları listeleme akışını tam stabil yap.
+172. Backend’de /patients/{id}/notes endpoint’i ile notları yönet.
+173. Not eklenince aynı anda timeline’a “note event” eklenmesini backend’e yaptır.
+174. Gelecek faz için “Görev” varlığını planla (asistanı arama yapılacaklar listesi).
+175. Örneğin: “Bu hastayı 6 ay sonra kontrole çağır” → Task + Appointment + SMS pipeline’ı.
+176. Hekim için Notlar ekranının “hafıza defteri” olduğunu unutma.
+177. Notları tarih sırasına göre kısa göster, detaya basınca uzun aç.
+178. Kendine “AI bu notlardan özet çıkaracak” hayalini yaz; ama şimdi sadece temiz veri topla.
+179. Not ekleme hızını önemli say: tek cümlelik not eklemek çok kolay olmalı.
+180. Hatalı/yanlış yazılmış notları silme/düzenleme opsiyonunu planla (audit log’u sonra düşün).
+
+---
+
+### FAZ 18 – ANDROID Hekim Uygulaması (Kopya & Native)
+
+181. Android Studio’da yeni proje oluştur (CortexClinicAndroid).
+182. Paket yapısını kur: core, data, domain, feature, ui.
+183. iOS’taki modüllerin aynen aynı isimli mantıksal karşılıklarını oluştur (Patients, Calendar, Finance, Settings).
+184. Retrofit/OkHttp ile API client kur.
+185. Jetpack Compose ile TabLayout + Navigation kur.
+186. Login flow’u iOS’takiyle aynı API’yi kullanacak şekilde yaz.
+187. Patients listesi Compose ile kart kart göster.
+188. PatientDetail ekranını Compose ile oluştur: üstte kart, altında odontogram, timeline vs.
+189. iOS’taki tüm iş akışlarını Android’e birebir taşırken sadece UI patternlerini Android’e uygun yap.
+190. Hem emülatörde hem gerçek cihazda test et.
+
+---
+
+### FAZ 19 – ANDROID Asistan Uygulaması (Ayrı App / Aynı Backend)
+
+191. Android tarafında ikinci bir app modu planla: assistant build flavor.
+192. Bu flavor’da hekim için gereksiz sekmeleri kaldır (Finans’a sadece okuma, vs.).
+193. Asistan için ana ekran: Bugünkü randevular, arama listesi, lab işleri, arayacağı hastalar.
+194. Görev listesi ekranı ekle (backend’de Task modülü ile).
+195. Asistanın veri girişi ekranlarını sadeleştir (daha az alan).
+196. Role-based auth ile asistan kullanıcıları sınırlı yetkiyle giriş yapsın.
+197. Randevu güncellemelerinde asistanın “no-show, geç geldi, iptal etti” işaretleyebilmesini sağla.
+198. Asistan flow’unu gerçek klinik senaryolarıyla kafanda canlandır.
+199. İlk versiyonda sadece hekim uygulaması çıkarmayı planla; asistan versiyonu sonraki sürüm.
+200. Ama mimaride asistanı destekleyecek rol/yetki mekanizmasını baştan kur.
+
+---
+
+### FAZ 20 – WEB / MASAÜSTÜ (Yönetici Paneli + Hekim Konsolu)
+
+201. Web teknolojisini seç (React + TypeScript + Next.js / Angular / Vue).
+202. Yeni repo aç (ör: `cortexclinic-web`).
+203. Atomic design / component library mantığıyla çalışmaya karar ver.
+204. Ana layout: sol menü, üst bar, içerik alanı.
+205. Modüller: Dashboard, Patients, Calendar, Finance, Lab, Implants, Settings, Users.
+206. “Yönetici” için özel paneller: klinik performansı, hekim bazlı istatistikler.
+207. “Hekim” için webde PatientDetail ve Timeline ekranları (muayene odasına büyük ekran).
+208. Web’in mobil apps ile aynı API’yi kullanmasını sağla.
+209. Masaüstü için iki opsiyon planla:
+    - Mac için: SwiftUI + Mac Catalyst ile iOS hekim uygulamasını Mac’e taşımak
+    - Win/Mac için: Web uygulamasını PWA / Electron shell ile masaüstü app gibi kullanmak
+210. Önce web panelini browser’da çalışır hale getir, masaüstünü sonraya bırak.
+
+---
+
+### FAZ 21 – Web’de Klinik Paneli
+
+211. Dashboard’da: günlük/haftalık/aylık ciro, hasta sayısı, yeni hasta oranı, lab bekleyen işleri göster.
+212. Patients sayfasında tablo + filtreler.
+213. Finance sayfasında grafikler (ciro, tahsilât, bakiye).
+214. Settings’te fiyat listesi ve prosedür tanımlarını editable yap.
+215. Kullanıcı yönetimi: hekim, asistan, yönetici davet/deaktivasyon akışı.
+216. Klinik çalışma saatleri, tatil günleri, otomatik randevu öneri bloğunu planla (AI için taban veri).
+217. “Rapor indir (PDF/Excel)” butonları planla (ileride).
+218. Web’de erişim kontrolünü REST API’deki rol sistemiyle uyumlu yap.
+219. Yönetici panelini “müşteri demo” sunumun için ana araç olarak gör.
+220. Panelde her sayfanın üstüne kısa açıklayıcı alt başlıklar ekle (kullanıcı eğitimi).
+
+---
+
+### FAZ 22 – Bildirimler ve Pazarlama Altyapısı (Skeleton)
+
+221. SMS sağlayıcısı seç (Türkiye’de çalışabilir bir servis).
+222. E-posta için transactional provider seç (SendGrid/Mailgun).
+223. Backend’de NotificationService arayüzü tanımla (sendSMS, sendEmail, sendPush).
+224. Randevu oluşturma / değiştirme / iptal gibi olaylarda bu servisi çağıracak hook’lar ekle.
+225. Marketing modülü için temel kavramları tanımla: Kampanya, Segment, Şablon, Gönderim.
+226. “6 ay sonra kontrol” gibi klinik mantıklı tetikleyicileri listele.
+227. Otomatik SMS kampanyaları için basit bir scheduler tasarla.
+228. İlk etapta sadece “randevu hatırlatma SMS’i”ni üretime sok (diğerlerini beklet).
+229. Pazarlama modülünü hekim/asistan uygulamalarında değil, web yönetici panelinde yönet.
+230. Hastalardan KVKK/GDPR bağlamında pazarlama izni alma mekanizmasını planla.
+
+---
+
+### FAZ 23 – Yapay Zekâ ve Otopilot (Hayali Gerçeğe Çevirme)
+
+231. Klinik verilerinden türetilecek özetleri tanımla:
+    - Haftalık özet
+    - Riskli hastalar
+    - Takip edilmeyen tedaviler
+    - Yaklaşan implant kontrolleri
+232. Backend’de “AI Summaries” için bir servis tasarla.
+233. Bu servis, veritabanından ham datayı alıp “json context” üretip LLM’e gönderecek.
+234. LLM sağlayıcısını seç ve basit bir POST /ai/summary endpoint’i yaz.
+235. Hekim uygulamasında “Asistan” sekmesi ekle; burada AI önerileri listelensin.
+236. Örnek: “Bu hafta şu 7 hastayı araman iyi olur.” listesi.
+237. Göreve dönüştürme (task) butonu ekle: bir öneriyi gerçek göreve çevir.
+238. AI’nin önerilerini loglamayı unutma (hataları analiz için).
+239. Klinik verisini LLM’e göndermeden önce kimlik ve gereksiz alanları maskele (gizlilik açısından).
+240. Uzun vadede: “Sesli komutla klinik yönetimi” vizyonunu not et ama şimdi sadece temiz veri topla.
+
+---
+
+### FAZ 24 – Güvenlik, Gizlilik, Regülasyon
+
+241. Veritabanında hassas alanlar için şifreleme (örn. TC kimlik).
+242. HTTPS her yerde zorunlu.
+243. JWT süreleri, refresh token politikası belirle.
+244. Loglardan kişisel veri sızmaması için maskeleme/anonimleştirme uygula.
+245. Türkiye için KVKK, Avrupa için GDPR gerekliliklerini listele.
+246. Hastaya dair verilerin hangi ülkede tutulacağına karar ver (region-based storage).
+247. Kullanıcıdan açık rıza ve aydınlatma metni için flow tasarla (ilk girişte onay ekranı).
+248. Veri yedeği ve geri dönüş senaryosunu planla (snapshot + offsite backup).
+249. Uygulamayı ileride bir avukatla birlikte hukuki açıdan gözden geçirmeyi planla.
+250. Hekim ve klinik sahiplerine gösterilecek gizlilik sözleşmesinin taslağını çıkar.
+
+---
+
+### FAZ 25 – Test, Kalite ve DevOps
+
+251. Tüm backend modülleri için unit testler yazmayı planla (en az temel use-case’ler).
+252. Mobil uygulamalarda kritik viewmodel’ler için unit test yaz.
+253. UI testlerini en azından login + hasta liste + hasta detayı için kur.
+254. GitHub Actions / GitLab CI ile otomatik test pipeline oluştur.
+255. Her push’ta backend testleri, her release candidate’ta mobil build çalışsın.
+256. Staging ortamı kur (backend + database kopyası).
+257. Staging ile production’ı ayır (ayrı DB, ayrı config).
+258. Crash ve analitik takibi için araç seç (Sentry/Firebase Crashlytics).
+259. Mobil app’lerde kritik hataları toplayıp analiz et.
+260. Load test ve performans testlerini basit seviyede de olsa planla.
+
+---
+
+### FAZ 26 – Lisanslama, Abonelik ve Satış
+
+261. Ürünü lisanslama modelini belirle:
+    - Klinik başına aylık abonelik
+    - Hekim başına ücret
+    - Modül bazlı (implant modülü ayrı, pazarlama ayrı, vs.)
+262. Ödeme altyapısı seç (Stripe/Iyzico vb.).
+263. Backend’de “Subscription” modeli yaz: plan, başlangıç tarihi, bitiş, yenileme.
+264. Kullanıcı rol ve erişimini aboneliğe bağla (abonelik bitince okuma/kapama modları).
+265. Web panelde “Abonelik yönetimi” ekranı yap.
+266. Klinik sahibine uyarı: “Aboneliğiniz 5 gün içinde doluyor” şeklinde e-posta/SMS.
+267. Demo mod: tek klinik, sınırlı hasta, ücretsiz deneme planı tasarla.
+268. Demo datayı gerçeklerden ayrı tut (işaretle).
+269. Fiyatlandırmayı rakiplerle kıyaslayıp yazılı dosya oluştur.
+270. İlk satış sunumun için PDF/PPT hazırlamayı backlog’a yaz.
+
+---
+
+## 9. SESSION_LOG
+
+Burada seans geçmişi tutulur.  
+Her yeni seansın sonunda ben sana yeni bir blok vereceğim, sen de **buraya, en alta** ekleyeceksin.
+
+---
+
+### SESSION #0 – 2025-12-01 – “Sadece Strateji & Mimari”
+
+**Bu seansta:**
+
+- Ürünün vizyonunu netleştirdik:
+  - Sadece kendi kliniğinde kullanılan oyuncak bir app değil,
+  - Çok klinikli, satılabilir bir **SaaS platform** olacak.
+- Mimari yaklaşımı belirledik:
+  - Backend: NestJS + PostgreSQL, multi-tenant, JWT, rol tabanlı erişim.
+  - iOS Hekim App: SwiftUI + MVVM + Services, ilk odak burası.
+  - İleride Android, Web, asistan ve yönetici arayüzleri gelecek.
+- “Apple felsefesi”ne uygun ilerleme kararı aldık:
+  - Yüzeyde sade, sezgisel, komplike görünmeyen bir arayüz,
+  - Arkada yoğun, tutarlı, sağlam bir domain ve kod mimarisi.
+- Çalışma stilimizi netleştirdik:
+  - Sen kod yazmayı ve GitHub’ı bilmiyor olsan bile,
+  - Ben her adımı **çok küçük görevler** hâlinde söyleyeceğim:
+    - “Şu siteye gir, şuraya tıkla, şunu indir, şu kodu yapıştır” şeklinde.
+  - Günde 1–2 saatle, uzun vadede büyük bir yapı kuracağız.
+
+**Bu seans sonunda kararlarımız:**
+
+- Bugün **hiç kod yazmıyoruz**.
+- Sadece PROJECT_STATUS yapısı kuruluyor ve sen bunu bir yere kaydediyorsun.
+- Tüm mimari ve ürün felsefesi bu dosyada sabitlenmiş durumda.
+
+---
